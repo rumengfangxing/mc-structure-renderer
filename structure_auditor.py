@@ -156,6 +156,21 @@ def audit_structure(
     total_connectables = 0
     for pos, b in blocks.items():
         name = b["name"]
+        if name == "create:metal_girder":
+            total_connectables += 1
+            props = b.get("props") or {}
+            x, y, z = pos
+            has_x = any((blocks.get((x + dx, y, z)) or {}).get("name") == "create:metal_girder" for dx in (-1, 1))
+            has_z = any((blocks.get((x, y, z + dz)) or {}).get("name") == "create:metal_girder" for dz in (-1, 1))
+            miss = []
+            if has_x and props.get("x") != "true":
+                miss.append("x")
+            if has_z and props.get("z") != "true":
+                miss.append("z")
+            if miss:
+                broken_connectables[pos] = miss
+                broken_by_type[name] += 1
+            continue
         if not is_real_connectable(name):
             continue
         total_connectables += 1
@@ -384,6 +399,48 @@ def audit_structure(
         if has_roof:
             unreachable_interior.add((x, y, z))
 
+    # 7. Double-door hinge direction audit (MC DoorBlock / Create SlidingDoorBlock)
+    inverted_double_doors: List[Dict[str, Any]] = []
+    def _is_door(nm: str) -> bool:
+        return nm.endswith("_door") and "trapdoor" not in nm
+
+    for (x, y, z), b in sorted(blocks.items()):
+        if not _is_door(b["name"]):
+            continue
+        pr = b.get("props") or {}
+        if pr.get("half") != "lower":
+            continue
+        f = pr.get("facing", "north")
+        if f in ("north", "south"):
+            b2 = blocks.get((x + 1, y, z))
+            if b2 and _is_door(b2["name"]) and (b2.get("props") or {}).get("half") == "lower" and (b2.get("props") or {}).get("facing") == f:
+                exp = ("left", "right") if f == "north" else ("right", "left")
+                got = (pr.get("hinge", "left"), (b2.get("props") or {}).get("hinge", "left"))
+                if got != exp:
+                    inverted_double_doors.append({"pos": [x, y, z], "block": b["name"], "facing": f, "got": list(got), "expected": list(exp)})
+        elif f in ("east", "west"):
+            b2 = blocks.get((x, y, z + 1))
+            if b2 and _is_door(b2["name"]) and (b2.get("props") or {}).get("half") == "lower" and (b2.get("props") or {}).get("facing") == f:
+                exp = ("left", "right") if f == "east" else ("right", "left")
+                got = (pr.get("hinge", "left"), (b2.get("props") or {}).get("hinge", "left"))
+                if got != exp:
+                    inverted_double_doors.append({"pos": [x, y, z], "block": b["name"], "facing": f, "got": list(got), "expected": list(exp)})
+
+    # 8. Oversized custom model clipping audit (fib_mod:radio_station 2x2 overflow)
+    radio_overflow = {"north": (-1, 0), "east": (0, -1), "south": (1, 0), "west": (0, 1)}
+    model_clips: List[Dict[str, Any]] = []
+    for (x, y, z), b in sorted(blocks.items()):
+        if b["name"] == "fib_mod:radio_station":
+            f = (b.get("props") or {}).get("facing", "north")
+            dx, dz = radio_overflow.get(f, (-1, 0))
+            bad = []
+            for cx, cy, cz in [(x + dx, y, z + dz), (x, y + 1, z), (x + dx, y + 1, z + dz)]:
+                nb = blocks.get((cx, cy, cz))
+                if nb and not is_air_like(nb["name"]):
+                    bad.append({"pos": [cx, cy, cz], "block": nb["name"]})
+            if bad:
+                model_clips.append({"pos": [x, y, z], "block": b["name"], "facing": f, "collisions": bad})
+
     # Determine veto flags
     vetoes: List[str] = []
     if broken_connectables:
@@ -394,6 +451,10 @@ def audit_structure(
         vetoes.append(f"ISOLATED_VAULT_GATE ({len(isolated_vault_gates)})")
     if unreachable_loot:
         vetoes.append(f"UNREACHABLE_LOOT ({len(unreachable_loot)})")
+    if inverted_double_doors:
+        vetoes.append(f"INVERTED_DOUBLE_DOORS ({len(inverted_double_doors)})")
+    if model_clips:
+        vetoes.append(f"OVERSIZED_MODEL_CLIP ({len(model_clips)})")
 
     return {
         "size": list(size),
@@ -423,6 +484,8 @@ def audit_structure(
             "unreachable_loot_positions": unreachable_loot,
             "interior_dark_ratio": round(len(dark_interior) / max(1, len(interior_reachable)), 3),
         },
+        "inverted_double_doors": inverted_double_doors,
+        "model_clips": model_clips,
         "vetoes": vetoes,
         # Internal sets for rendering overlays (stripped before JSON export)
         "_sets": {
