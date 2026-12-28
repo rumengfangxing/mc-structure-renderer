@@ -496,8 +496,29 @@ class ModelResolver:
                     quads = self._simple_box_quads(0, 0, 0, 1, 1, 1, fb_tex, cull=True)
                 else:
                     quads = self._simple_box_quads(0, 0, 0, 1, 0.5, 1, fb_tex, cull=False)
-            elif "door" in short or "pane" in short or "bar" in short or "fence" in short:
+            elif "door" in short:
                 quads = self._simple_box_quads(0.4, 0, 0, 0.6, 1, 1, fb_tex, cull=False)
+            elif ("pane" in short or "bar" in short or "fence" in short or ("wall" in short and "vault_wall" not in short and "office_cubicle_wall" not in short)) and "fence_gate" not in short:
+                # Renderer 2.0: Strictly obey .nbt connection properties so disconnected blocks render as isolated posts!
+                is_wall = "wall" in short
+                r = 0.25 if is_wall else (0.125 if "fence" in short else 0.0625)
+                c0, c1 = 0.5 - r, 0.5 + r
+                quads = []
+                # Center post
+                if not is_wall or props.get("up", "true") == "true":
+                    quads.extend(self._simple_box_quads(c0, 0, c0, c1, 1.0, c1, fb_tex, cull=False))
+                # Directional arms
+                def _conn(d: str) -> bool:
+                    return props.get(d) in ("low", "tall") if is_wall else props.get(d) == "true"
+                arm_h = 0.875 if is_wall else 1.0
+                if _conn("north"):
+                    quads.extend(self._simple_box_quads(c0, 0, 0.0, c1, arm_h, c0, fb_tex, cull=False))
+                if _conn("south"):
+                    quads.extend(self._simple_box_quads(c0, 0, c1, c1, arm_h, 1.0, fb_tex, cull=False))
+                if _conn("west"):
+                    quads.extend(self._simple_box_quads(0.0, 0, c0, c0, arm_h, c1, fb_tex, cull=False))
+                if _conn("east"):
+                    quads.extend(self._simple_box_quads(c1, 0, c0, 1.0, arm_h, c1, fb_tex, cull=False))
             elif "carpet" in short or "manhole" in short or "snow" in short:
                 quads = self._simple_box_quads(0, 0, 0, 1, 0.125, 1, fb_tex, cull=False)
             elif "light" in short or "lamp" in short or "lantern" in short:
